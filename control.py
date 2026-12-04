@@ -1,4 +1,5 @@
 import serial
+from serial.tools import list_ports
 import keyboard
 import time
 import webbrowser
@@ -27,13 +28,22 @@ user32         = ctypes.windll.user32
 # ============================================================
 # CONFIGURACIÓN
 # ============================================================
-PUERTO_SERIAL      = 'COM6' # Asegúrate de que coincida con el puerto de tu Arduino
+# El puerto se elige en el configurador (ajustes.json). 'auto' lo busca solo.
+PUERTO_SERIAL      = 'auto'
+# Fabricantes USB habituales: Arduino, Arduino.org, CH340, FTDI, CP210x
+VIDS_ARDUINO       = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}
 BAUDRATE           = 9600
 DEBOUNCE_SEG       = 0.4
 REINTENTOS_MAX     = None
 TIMEOUT_ZOMBIE_SEG = 20
 
+# Teclas que se envían a Discord. F13-F24 no están en un teclado normal,
+# así que no chocan con atajos de juegos u otros programas.
+TECLA_MUTE         = 'f19'
+TECLA_ENSORDECER   = 'f20'
+
 CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+AJUSTES_FILE = os.path.join(os.path.dirname(CONFIG_FILE), "ajustes.json")
 BOTONES = {}
 observador_global = None
 
@@ -117,11 +127,11 @@ def proceso_corriendo(nombre_exe: str) -> bool:
 # FUNCIONES DE ACCIÓN
 # ============================================================
 def mutear_discord():
-    keyboard.send('F7')
+    keyboard.send(TECLA_MUTE)
     log.info("Discord muteado.")
 
 def ensordecer_discord():
-    keyboard.send('F8')
+    keyboard.send(TECLA_ENSORDECER)
     log.info("Discord ensordecido.")
 
 def toggle_steam():
@@ -226,6 +236,38 @@ def toggle_whatsapp():
     except Exception as e:
         log.error(f"Error al toggle WhatsApp: {e}")
 
+def toggle_app(destino: str, ventana: str, ocultar: str = "minimizar"):
+    """Mostrar/ocultar genérico.
+    destino: ruta (.exe, .lnk) o protocolo (ej. 'whatsapp:')
+    ventana: texto que aparece en el título de la ventana
+    ocultar: 'minimizar' o 'cerrar' (para apps que al cerrar quedan en la bandeja)
+    """
+    try:
+        # Protocolo: termina en ':' o contiene '://'
+        es_protocolo = destino.endswith(":") or "://" in destino
+        hwnd = _encontrar_ventana_win32(ventana)
+
+        if hwnd and hwnd == user32.GetForegroundWindow():
+            if ocultar == "cerrar":
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)
+            else:
+                _minimizar_ventana(hwnd)
+            log.info(f"{ventana} ocultado.")
+        elif es_protocolo:
+            os.startfile(destino)
+            log.info(f"{ventana} mostrado.")
+        elif hwnd:
+            if _ventana_minimizada(hwnd):
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            log.info(f"{ventana} mostrado.")
+        else:
+            # Vía explorer.exe para que la app no herede permisos de administrador
+            subprocess.Popen(["explorer.exe", destino], creationflags=CREATE_NO_WINDOW)
+            log.info(f"{ventana} abierto.")
+    except Exception as e:
+        log.error(f"Error al mostrar/ocultar '{ventana}': {e}")
+
 def abrir_discord():
     ruta = os.path.expandvars(
         r"C:\Users\%USERNAME%\AppData\Local\Discord\Update.exe"
@@ -326,8 +368,8 @@ def cargar_configuracion():
         log.warning(f"Archivo {CONFIG_FILE} no encontrado. Creando plantilla por defecto.")
         
         config_base = {
-            "A": {"tipo": "script", "valor": "mutear_discord", "nombre": "Boton A: Mutear Discord"},
-            "B": {"tipo": "script", "valor": "toggle_steam", "nombre": "Boton B: Toggle Steam"}
+            "1": {"tipo": "script", "valor": "mutear_discord", "nombre": "Tecla 1: Mute Discord"},
+            "2": {"tipo": "script", "valor": "ensordecer_discord", "nombre": "Tecla 2: Ensordecer"}
         }
         with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
             json.dump(config_base, f, indent=4)
@@ -350,6 +392,13 @@ def cargar_configuracion():
                 else:
                     accion = lambda v=valor: lanzar_app(v)
                 hilo = True
+            elif tipo == "toggle":
+                ventana = data.get("ventana")
+                if not ventana:
+                    log.warning(f"El boton {codigo} es 'toggle' pero no tiene 'ventana'.")
+                    continue
+                accion = lambda v=valor, t=ventana, o=data.get("ocultar", "minimizar"): toggle_app(v, t, o)
+                hilo = True
             elif tipo == "web":
                 accion = lambda v=valor: abrir_web(v)
                 hilo = True
@@ -357,6 +406,9 @@ def cargar_configuracion():
                 accion = lambda v=valor: abrir_web_edge(v)
                 hilo = True
             elif tipo == "tecla":
+                accion = lambda v=valor: media(v)
+                hilo = False
+            elif tipo == "atajo":
                 accion = lambda v=valor: media(v)
                 hilo = False
             elif tipo == "script":
@@ -378,8 +430,55 @@ def cargar_configuracion():
     except Exception as e:
         log.error(f"Error inesperado al cargar config.json: {e}")
 
+def cargar_ajustes():
+    global PUERTO_SERIAL
+    try:
+        with open(AJUSTES_FILE, 'r', encoding='utf-8') as f:
+            PUERTO_SERIAL = json.load(f).get("puerto") or "auto"
+    except FileNotFoundError:
+        PUERTO_SERIAL = "auto"
+    except Exception as e:
+        log.error(f"No se pudo leer ajustes.json: {e}")
+
+def resetear_puertos():
+    """Reinicia el puerto elegido o, en automático, los que parecen un Arduino."""
+    if PUERTO_SERIAL != "auto":
+        resetear_puerto_com(PUERTO_SERIAL)
+        return
+    for p in list_ports.comports():
+        if p.vid in VIDS_ARDUINO:
+            resetear_puerto_com(p.device)
+
+def detectar_puerto():
+    """Prueba los puertos USB uno por uno.
+    Prefiere el que se identifica como 'MACROPAD'; si ninguno lo hace
+    (firmware antiguo), usa el primero con un chip típico de Arduino.
+    """
+    candidatos = [p for p in list_ports.comports() if p.vid is not None]
+    candidatos.sort(key=lambda p: p.vid not in VIDS_ARDUINO)
+    respaldo = None
+    for p in candidatos:
+        try:
+            with serial.Serial(p.device, BAUDRATE, timeout=0.5) as s:
+                log.info(f"Probando {p.device} ...")
+                limite = time.time() + 3.5
+                while time.time() < limite:
+                    if s.readline().strip() == b"MACROPAD":
+                        return p.device
+            if respaldo is None and p.vid in VIDS_ARDUINO:
+                respaldo = p.device
+        except (serial.SerialException, OSError) as e:
+            log.info(f"{p.device} no disponible: {e}")
+    return respaldo
+
 class ConfigHandler(FileSystemEventHandler):
+    def on_created(self, event):
+        self.on_modified(event)
+
     def on_modified(self, event):
+        if os.path.abspath(event.src_path) == os.path.abspath(AJUSTES_FILE):
+            time.sleep(0.1)
+            cargar_ajustes()
         if os.path.abspath(event.src_path) == os.path.abspath(CONFIG_FILE):
             log.info("Cambio detectado en config.json. Recargando...")
             time.sleep(0.1)
@@ -474,12 +573,21 @@ def iniciar_macro_pad():
     global puerto_global
     intentos = 0
 
-    resetear_puerto_com(PUERTO_SERIAL)
+    resetear_puertos()
 
     while REINTENTOS_MAX is None or intentos < REINTENTOS_MAX:
         try:
-            log.info(f"Intentando conectar a {PUERTO_SERIAL} ...")
-            with serial.Serial(PUERTO_SERIAL, BAUDRATE, timeout=1) as arduino:
+            ajuste = PUERTO_SERIAL
+            puerto = detectar_puerto() if ajuste == "auto" else ajuste
+            if not puerto:
+                intentos += 1
+                log.warning("No se encontró el Arduino. Reintentando en 5 s...")
+                if intentos % 3 == 0:
+                    resetear_puertos()
+                time.sleep(5)
+                continue
+            log.info(f"Intentando conectar a {puerto} ...")
+            with serial.Serial(puerto, BAUDRATE, timeout=1) as arduino:
                 puerto_global = arduino
                 intentos = 0
                 
@@ -495,6 +603,10 @@ def iniciar_macro_pad():
 
                 while True:
                     ahora = time.time()
+
+                    if PUERTO_SERIAL != ajuste:
+                        log.info("El puerto cambió en el configurador. Reconectando...")
+                        break
 
                     # Lectura NO-BLOQUEANTE
                     try:
@@ -521,7 +633,7 @@ def iniciar_macro_pad():
                             ultimo_contacto = ahora
                             log.info(f"[RX] {linea}")
 
-                            if linea in ("PING", "INIT", "IR_RESET", "WATCHDOG_RESET"):
+                            if linea in ("MACROPAD", "PING", "INIT", "IR_RESET", "WATCHDOG_RESET"):
                                 continue
 
                             codigo = linea.upper()
@@ -555,7 +667,7 @@ def iniciar_macro_pad():
             intentos += 1
             log.warning(f"Puerto no disponible ({e}). Reintentando en 5 s... (intento {intentos})")
             if intentos % 3 == 0:
-                resetear_puerto_com(PUERTO_SERIAL)
+                resetear_puertos()
             time.sleep(5)
         except Exception as e:
             intentos += 1
@@ -569,6 +681,7 @@ if __name__ == "__main__":
     log.info("=== Macro Pad iniciado ===")
     try:
         cargar_configuracion()
+        cargar_ajustes()
 
         observador_global = Observer()
         directorio_config = os.path.dirname(CONFIG_FILE)

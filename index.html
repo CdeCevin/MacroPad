@@ -198,6 +198,15 @@
         #btn-aceptar:hover { background: #4ac9aa; }
         
         .botones-modal { display: flex; justify-content: flex-end; gap: 10px; }
+        #panel-info { overflow-y: auto; }
+        #panel-info input, #panel-info select, #modal-atajo input, #modal-atajo select { background: #1a1a1a; color: #eee; border: 1px solid #555; border-radius: 5px; padding: 7px; }
+        #panel-info button, #modal-atajo button { cursor: pointer; border: 0; border-radius: 5px; padding: 7px 12px; }
+        .atajo-item { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 6px 0; border: 1px solid #444; border-radius: 8px; cursor: grab; }
+        .atajo-item img { width: 28px; height: 28px; object-fit: contain; }
+        .atajo-item small { color: #888; display: block; }
+        .atajo-item span { flex: 1; }
+        #modal-atajo { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.7); align-items: center; justify-content: center; z-index: 20; }
+        #modal-atajo > div { background: #2a2a2a; color: #eee; padding: 20px; border-radius: 10px; width: 360px; display: flex; flex-direction: column; gap: 10px; }
     </style>
 </head>
 <body>
@@ -235,6 +244,34 @@
             Los cambios se guardan y aplican al instante.
         </div>
         <p style="font-size: 12px; color: #888;">Si no se detecta un icono, se mostrará el nombre como alternativa.</p>
+
+        <h3>Atajos de teclado</h3>
+        <p style="font-size: 12px; color: #888;">Arrastra un atajo sobre un botón del pad.</p>
+        <div id="lista-atajos"></div>
+        <button id="btn-nuevo-atajo">+ Atajo</button>
+
+        <h3>Puerto del Arduino</h3>
+        <select id="select-puerto"></select>
+        <button id="btn-puertos">Actualizar</button>
+    </div>
+
+    <div id="modal-atajo">
+        <div>
+            <h3>Nuevo atajo</h3>
+            <input type="text" id="atajo-nombre" placeholder="Nombre (ej. Mute Discord)">
+            <div>
+                <label><input type="checkbox" class="atajo-mod" value="ctrl"> Ctrl</label>
+                <label><input type="checkbox" class="atajo-mod" value="shift"> Shift</label>
+                <label><input type="checkbox" class="atajo-mod" value="alt"> Alt</label>
+                <select id="atajo-tecla"></select>
+            </div>
+            <input type="text" id="atajo-otra" placeholder="Otra combinación (opcional, ej. ctrl+alt+m)">
+            <label>Imagen (opcional) <input type="file" id="atajo-imagen" accept="image/*"></label>
+            <div class="botones-modal">
+                <button id="atajo-cancelar">Cancelar</button>
+                <button id="atajo-guardar">Guardar</button>
+            </div>
+        </div>
     </div>
 
     <div id="modal-overlay">
@@ -247,6 +284,22 @@
                 <button id="btn-buscar">Buscar</button>
             </div>
             
+            <label style="display:block; font-size:13px; margin:10px 0;">
+                <input type="checkbox" id="check-toggle"> Mostrar/ocultar app
+            </label>
+            <div id="opciones-toggle" style="display:none; font-size:13px;">
+                <div class="input-group">
+                    <input type="text" id="input-ventana" placeholder="Título de la ventana (ej. WhatsApp)">
+                </div>
+                <label>Al ocultar:
+                    <select id="select-ocultar">
+                        <option value="minimizar">Minimizar</option>
+                        <option value="cerrar">Cerrar (queda en la bandeja)</option>
+                    </select>
+                </label>
+                <p style="color:#aaa;">La ruta puede ser un .exe, un acceso directo o un protocolo como whatsapp:</p>
+            </div>
+
             <div class="botones-modal">
                 <button id="btn-cancelar">Cancelar</button>
                 <button id="btn-aceptar">Aceptar</button>
@@ -263,6 +316,7 @@
         };
         
         const ICONOS_ESTATICOS = {
+            "whatsapp:": `<i class="fa-brands fa-whatsapp"></i>`,
             "previous track": `<i class="fa-solid fa-backward-step"></i>`,
             "play/pause media": `<i class="fa-solid fa-pause"></i>`,
             "next track": `<i class="fa-solid fa-forward-step"></i>`,
@@ -293,7 +347,13 @@
                     let htmlContenido = ""; 
                     let tieneIcono = false;
 
-                    if (ICONOS_ESTATICOS[datosBoton.valor]) {
+                    if (datosBoton.tipo === 'atajo') {
+                        htmlContenido = datosBoton.imagen
+                            ? `<img src="${datosBoton.imagen}" class="icono-app">`
+                            : (ICONOS_ATAJO[datosBoton.valor] || '<i class="fa-solid fa-keyboard"></i>');
+                        tieneIcono = true;
+                    }
+                    else if (ICONOS_ESTATICOS[datosBoton.valor]) {
                         htmlContenido = ICONOS_ESTATICOS[datosBoton.valor];
                         tieneIcono = true;
                     } 
@@ -306,7 +366,7 @@
                         htmlContenido = `<img src="https://upload.wikimedia.org/wikipedia/commons/f/fc/Valorant_logo_-_pink_color_version.svg" class="icono-app" onerror="this.src='https://upload.wikimedia.org/wikipedia/commons/1/1a/Riot_Games_logo_icon.svg'">`;
                         tieneIcono = true;
                     }
-                    else if (datosBoton.tipo === 'app' && datosBoton.valor) {
+                    else if ((datosBoton.tipo === 'app' || datosBoton.tipo === 'toggle') && datosBoton.valor) {
                         let rutaLimpia = datosBoton.valor.replace(/"/g, ''); 
                         if (rutaLimpia.toLowerCase().includes('.exe ')) {
                             rutaLimpia = rutaLimpia.substring(0, rutaLimpia.toLowerCase().indexOf('.exe') + 4);
@@ -407,6 +467,20 @@
                 e.preventDefault(); e.stopPropagation();
                 boton.classList.remove('drag-over');
                 
+                const atajoSoltado = e.dataTransfer.getData('application/x-atajo');
+                if (atajoSoltado) {
+                    const atajo = ajustes.atajos[Number(atajoSoltado)];
+                    configGlobal[boton.id] = {
+                        nombre: `${NOMBRES_TECLAS[boton.id]}: ${atajo.nombre}`,
+                        tipo: "atajo",
+                        valor: atajo.teclas,
+                        ...(atajo.imagen && { imagen: atajo.imagen })
+                    };
+                    actualizarInterfaz();
+                    window.api.guardarConfig(configGlobal);
+                    return;
+                }
+
                 const archivos = e.dataTransfer.files;
                 const idBoton = boton.id;
                 const prefijoTecla = NOMBRES_TECLAS[idBoton] || `Tecla ${idBoton}`;
@@ -496,8 +570,31 @@
         const modal = document.getElementById('modal-overlay');
         const inputRuta = document.getElementById('input-ruta');
         
+        const checkToggle = document.getElementById('check-toggle');
+        const inputVentana = document.getElementById('input-ventana');
+        const selectOcultar = document.getElementById('select-ocultar');
+        const mostrarOpcionesToggle = () => {
+            document.getElementById('opciones-toggle').style.display = checkToggle.checked ? 'block' : 'none';
+        };
+        checkToggle.addEventListener('change', () => {
+            // Las funciones antiguas no son rutas: traducirlas a su protocolo
+            const protocolos = { toggle_whatsapp: ['whatsapp:', 'WhatsApp'], toggle_steam: ['steam://open/main', 'Steam'] };
+            const antiguo = checkToggle.checked && protocolos[inputRuta.value];
+            if (antiguo) [inputRuta.value, inputVentana.value] = antiguo;
+            // Sugerir el título a partir del nombre del archivo
+            if (checkToggle.checked && !inputVentana.value) {
+                inputVentana.value = inputRuta.value.split('\\').pop().replace(/\.(exe|lnk|url)$|:.*$/i, '');
+            }
+            mostrarOpcionesToggle();
+        });
+
         document.querySelectorAll('.boton-mapeado').forEach(boton => {
             boton.addEventListener('click', () => {
+                const actual = configGlobal[boton.id];
+                checkToggle.checked = actual?.tipo === 'toggle';
+                inputVentana.value = actual?.ventana || '';
+                selectOcultar.value = actual?.ocultar || 'minimizar';
+                mostrarOpcionesToggle();
                 botonEditandoActual = boton.id;
                 if (configGlobal[botonEditandoActual]) {
                     inputRuta.value = configGlobal[botonEditandoActual].valor.replace(/"/g, '');
@@ -524,6 +621,27 @@
                 modal.style.display = 'none';
                 return; 
             }
+            const anterior = configGlobal[botonEditandoActual];
+            // Sin cambios: conservar el botón tal cual (evita convertir un script en app)
+            if (!checkToggle.checked && anterior && anterior.tipo !== 'toggle' && anterior.valor.replace(/"/g, '') === nuevoValor) {
+                modal.style.display = 'none';
+                return;
+            }
+            if (checkToggle.checked) {
+                const ventana = inputVentana.value.trim();
+                if (!ventana) { inputVentana.focus(); return; }
+                configGlobal[botonEditandoActual] = {
+                    nombre: `${NOMBRES_TECLAS[botonEditandoActual]}: ${ventana}`,
+                    tipo: "toggle",
+                    valor: nuevoValor,
+                    ventana: ventana,
+                    ocultar: selectOcultar.value
+                };
+                actualizarInterfaz();
+                window.api.guardarConfig(configGlobal);
+                modal.style.display = 'none';
+                return;
+            }
             let tipoDetectado = "app";
             if (nuevoValor.startsWith('http') || nuevoValor.startsWith('www.')) tipoDetectado = "web";
             
@@ -545,7 +663,108 @@
             modal.style.display = 'none';
         });
 
+        // === Atajos y puerto (ajustes.json) ===
+        const ICONOS_ATAJO = {
+            "f19": '<i class="fa-solid fa-microphone-slash"></i>',
+            "f20": '<i class="fa-solid fa-ear-deaf"></i>'
+        };
+        let ajustes = {};
+        const $ = (id) => document.getElementById(id);
+        for (let n = 13; n <= 24; n++) $('atajo-tecla').add(new Option(`F${n}`, `f${n}`));
+
+        function pintarAtajos() {
+            $('lista-atajos').replaceChildren(...ajustes.atajos.map((atajo, i) => {
+                const item = document.createElement('div');
+                item.className = 'atajo-item';
+                item.draggable = true;
+                if (atajo.imagen) {
+                    const img = document.createElement('img');
+                    img.src = atajo.imagen;
+                    img.draggable = false;
+                    item.append(img);
+                } else {
+                    item.insertAdjacentHTML('beforeend', ICONOS_ATAJO[atajo.teclas] || '<i class="fa-solid fa-keyboard"></i>');
+                }
+                const texto = document.createElement('span');
+                texto.textContent = atajo.nombre;
+                const teclas = document.createElement('small');
+                teclas.textContent = atajo.teclas.toUpperCase();
+                texto.append(teclas);
+                const borrar = document.createElement('button');
+                borrar.textContent = '✕';
+                borrar.title = 'Quitar de la lista';
+                borrar.onclick = () => {
+                    ajustes.atajos.splice(i, 1);
+                    window.api.guardarAjustes(ajustes);
+                    pintarAtajos();
+                };
+                item.append(texto, borrar);
+                item.addEventListener('dragstart', (e) => e.dataTransfer.setData('application/x-atajo', String(i)));
+                return item;
+            }));
+        }
+
+        // Reduce la imagen a 128 px para que config.json no crezca demasiado
+        async function leerImagen(archivo) {
+            if (!archivo) return null;
+            const mapa = await createImageBitmap(archivo);
+            const escala = Math.min(1, 128 / Math.max(mapa.width, mapa.height));
+            const lienzo = document.createElement('canvas');
+            lienzo.width = Math.round(mapa.width * escala);
+            lienzo.height = Math.round(mapa.height * escala);
+            lienzo.getContext('2d').drawImage(mapa, 0, 0, lienzo.width, lienzo.height);
+            return lienzo.toDataURL('image/png');
+        }
+
+        $('btn-nuevo-atajo').onclick = () => {
+            $('atajo-nombre').value = $('atajo-otra').value = $('atajo-imagen').value = '';
+            document.querySelectorAll('.atajo-mod').forEach(c => c.checked = false);
+            // Proponer la primera tecla F13-F24 que no esté en uso
+            const libre = [...$('atajo-tecla').options].find(o => !ajustes.atajos.some(a => a.teclas === o.value));
+            if (libre) $('atajo-tecla').value = libre.value;
+            $('modal-atajo').style.display = 'flex';
+            $('atajo-nombre').focus();
+        };
+        $('atajo-cancelar').onclick = () => $('modal-atajo').style.display = 'none';
+        $('atajo-guardar').onclick = async () => {
+            const nombre = $('atajo-nombre').value.trim().replace(/:/g, ' ');
+            if (!nombre) { $('atajo-nombre').focus(); return; }
+            const mods = [...document.querySelectorAll('.atajo-mod:checked')].map(c => c.value);
+            const teclas = $('atajo-otra').value.trim().toLowerCase() || [...mods, $('atajo-tecla').value].join('+');
+            let imagen = null;
+            try { imagen = await leerImagen($('atajo-imagen').files[0]); }
+            catch (e) { alert('No se pudo leer esa imagen. Prueba con PNG o JPG.'); return; }
+            ajustes.atajos.push({ nombre, teclas, ...(imagen && { imagen }) });
+            window.api.guardarAjustes(ajustes);
+            pintarAtajos();
+            $('modal-atajo').style.display = 'none';
+        };
+
+        async function pintarPuertos() {
+            const actual = ajustes.puerto || 'auto';
+            const puertos = await window.api.listarPuertos();
+            const select = $('select-puerto');
+            select.replaceChildren(new Option('Automático', 'auto'), ...puertos.map(p => new Option(p.nombre, p.puerto)));
+            if (actual !== 'auto' && !puertos.some(p => p.puerto === actual)) {
+                select.add(new Option(`${actual} (no conectado)`, actual));
+            }
+            select.value = actual;
+        }
+        $('btn-puertos').onclick = pintarPuertos;
+        $('select-puerto').onchange = (e) => {
+            ajustes.puerto = e.target.value;
+            window.api.guardarAjustes(ajustes);
+        };
+
         async function iniciar() {
+            ajustes = await window.api.leerAjustes();
+            ajustes.puerto ||= 'auto';
+            ajustes.atajos ||= [
+                { nombre: 'Mute Discord', teclas: 'f19' },
+                { nombre: 'Ensordecer', teclas: 'f20' }
+            ];
+            pintarAtajos();
+            pintarPuertos();
             configGlobal = await window.api.leerConfig();
             await actualizarInterfaz();
         }

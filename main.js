@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 // ADVERTENCIA: Ajusta esta ruta a donde realmente está tu control.py y config.json
 const RUTA_JSON = 'E:\\Descargas\\Arduino\\config.json';
+
+const RUTA_AJUSTES = path.join(path.dirname(RUTA_JSON), 'ajustes.json');
 
 function createWindow() {
     const mainWindow = new BrowserWindow({
@@ -58,6 +60,34 @@ ipcMain.on('guardar-config', (event, nuevaConfiguracion) => {
     } catch (error) {}
 });
 
+ipcMain.handle('leer-ajustes', async () => {
+    try {
+        return JSON.parse(fs.readFileSync(RUTA_AJUSTES, 'utf-8'));
+    } catch (error) {
+        return {};
+    }
+});
+
+ipcMain.on('guardar-ajustes', (event, ajustes) => {
+    try {
+        fs.writeFileSync(RUTA_AJUSTES, JSON.stringify(ajustes, null, 4), 'utf-8');
+    } catch (error) {
+        console.error("No se pudo guardar ajustes.json:", error);
+    }
+});
+
+ipcMain.handle('listar-puertos', () => new Promise((resolve) => {
+    const { execFile } = require('child_process');
+    const comando = "Get-CimInstance Win32_PnPEntity | Where-Object { $_.Name -match '\\(COM\\d+\\)' } | ForEach-Object { $_.Name }";
+    execFile('powershell', ['-NoProfile', '-Command', comando], { windowsHide: true }, (error, salida) => {
+        if (error) return resolve([]);
+        resolve(salida.split(/\r?\n/).filter(Boolean).map(nombre => ({
+            puerto: nombre.match(/\((COM\d+)\)/)[1],
+            nombre: nombre.trim()
+        })));
+    });
+}));
+
 // NUEVO: Abrir el explorador de archivos nativo de Windows
 ipcMain.handle('abrir-explorador', async () => {
     const result = await dialog.showOpenDialog({
@@ -74,10 +104,48 @@ ipcMain.handle('abrir-explorador', async () => {
 });
 
 
+// Los accesos .url (Steam, Epic) guardan su icono en la línea IconFile=.
+// Windows solo devuelve el icono genérico para ellos, así que lo leemos a mano.
+function iconoDeAccesoUrl(ruta) {
+    if (!ruta.toLowerCase().endsWith('.url')) return null;
+    const linea = fs.readFileSync(ruta, 'utf-8').match(/^IconFile=(.+)$/mi);
+    const archivo = linea && linea[1].trim();
+    if (!archivo || !fs.existsSync(archivo)) return null;
+    // El lanzador de GTA V no trae logo; el ejecutable del juego, al lado, sí.
+    if (path.basename(archivo).toLowerCase() === 'playgtav.exe') {
+        const juego = path.join(path.dirname(archivo), 'GTA5_Enhanced.exe');
+        if (fs.existsSync(juego)) return juego;
+    }
+    return archivo;
+}
+
+// Windows devuelve un icono genérico para los .lnk, así que seguimos el acceso
+// hasta su destino. Si la app trae un .ico propio en resources, usamos ese.
+function resolverAccesoLnk(ruta) {
+    if (!ruta.toLowerCase().endsWith('.lnk')) return ruta;
+    try {
+        const destino = shell.readShortcutLink(ruta).target;
+        return destino && fs.existsSync(destino) ? destino : ruta;
+    } catch (error) {
+        return ruta;
+    }
+}
+
+function icoDeRecursos(ruta) {
+    if (!ruta.toLowerCase().endsWith('.exe')) return null;
+    const ico = path.join(path.dirname(ruta), 'resources', path.basename(ruta, path.extname(ruta)) + '.ico');
+    return fs.existsSync(ico) ? ico : null;
+}
+
 ipcMain.handle('obtener-icono', async (event, rutaAbsoluta) => {
     try {
         // En Windows, 'large' obtiene una versión de mayor calidad (48x48 o más si está disponible)
-        const icon = await app.getFileIcon(rutaAbsoluta, { size: 'large' });
+        const destino = resolverAccesoLnk(rutaAbsoluta);
+        const archivoIcono = iconoDeAccesoUrl(destino) || icoDeRecursos(destino);
+        if (archivoIcono && archivoIcono.toLowerCase().endsWith('.ico')) {
+            return 'data:image/x-icon;base64,' + fs.readFileSync(archivoIcono).toString('base64');
+        }
+        const icon = await app.getFileIcon(archivoIcono || destino, { size: 'large' });
         return icon.toDataURL(); 
     } catch (error) {
         console.error("No se pudo extraer el icono:", error);

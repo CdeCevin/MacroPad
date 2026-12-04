@@ -22,6 +22,7 @@ Keypad myKeypad= Keypad(makeKeymap(keymap), rowPins, colPins, numRows, numCols);
 void setup()
 {
   Serial.begin(9600);
+  Serial.println("MACROPAD"); // permite que el PC detecte el puerto
 }
 
 void loop()

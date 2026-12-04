@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+    leerAjustes: () => ipcRenderer.invoke('leer-ajustes'),
+    guardarAjustes: (datos) => ipcRenderer.send('guardar-ajustes', datos),
+    listarPuertos: () => ipcRenderer.invoke('listar-puertos'),
     leerConfig: () => ipcRenderer.invoke('leer-config'),
     guardarConfig: (datos) => ipcRenderer.send('guardar-config', datos),
     

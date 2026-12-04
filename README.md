@@ -41,6 +41,29 @@ graph TD
 
 ---
 
+## Mostrar/ocultar una app
+
+Haz clic en un botón, indica la ruta (`.exe`, acceso directo o protocolo como `whatsapp:`) y marca **Mostrar/ocultar app**. Escribe un texto que aparezca en el título de su ventana y elige si al ocultar se minimiza o se cierra (útil para apps que quedan en la bandeja).
+
+```json
+"B": { "nombre": "Tecla B: WhatsApp", "tipo": "toggle", "valor": "whatsapp:", "ventana": "WhatsApp", "ocultar": "cerrar" }
+```
+
+## Configurar Discord (mute y ensordecer)
+
+El pad envía **F19** (mute) y **F20** (ensordecer). Discord debe saber qué hace cada una:
+
+1. Deja `control.py` ejecutándose y las teclas del pad asignadas a *Mute Discord* y *Ensordecer*.
+2. En Discord: Ajustes de usuario > Atajos de teclado > Añadir atajo.
+3. Elige la acción **Alternar silencio**, pulsa *Grabar atajo* y presiona la tecla de mute en el pad.
+4. Repite con **Alternar ensordecimiento**.
+
+Para usar otras teclas, cambia `TECLA_MUTE` y `TECLA_ENSORDECER` en `control.py`.
+
+## Atajos de teclado
+
+En el panel derecho del configurador, pulsa **+ Atajo**, ponle nombre, elige una tecla F13-F24 (con Ctrl, Shift o Alt si quieres) u otra combinación y, opcionalmente, una imagen. Luego arrástralo sobre un botón del pad.
+
 ## Distribución del Teclado (Matriz 4x4)
 
 La correspondencia de las teclas físicas de la matriz mapeadas en el código es:
@@ -105,7 +128,7 @@ Instala las dependencias necesarias en una terminal con permisos de Administrado
 ```bash
 pip install pyserial keyboard watchdog
 ```
-Configura la constante `PUERTO_SERIAL` (ej. `'COM6'`) en `control.py` y ejecuta el script:
+El puerto se detecta solo (o se elige en el configurador, en *Puerto del Arduino*). Ejecuta el script:
 ```bash
 python control.py
 ```
