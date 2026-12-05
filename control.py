@@ -161,7 +161,7 @@ def toggle_steam():
 def toggle_editMacroPad(ruta_exe=None):
     try:
         if not ruta_exe:
-            ruta_exe = r"E:\Descargas\Arduino\MacroPadConfig-win32-x64\MacroPadConfig.exe"
+            ruta_exe = os.path.join(os.path.dirname(CONFIG_FILE), "MacroPadConfig-win32-x64", "MacroPadConfig.exe")
             
         titulo_ventana = "Configurador Macro Pad"
 

@@ -2,8 +2,12 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-// ADVERTENCIA: Ajusta esta ruta a donde realmente está tu control.py y config.json
-const RUTA_JSON = 'E:\\Descargas\\Arduino\\config.json';
+// config.json vive en la carpeta del proyecto, junto a control.py.
+// Compilada, la app está en <proyecto>/MacroPadConfig-win32-x64/MacroPadConfig.exe
+const CARPETA_PROYECTO = app.isPackaged
+    ? path.resolve(path.dirname(process.execPath), '..')
+    : __dirname;
+const RUTA_JSON = path.join(CARPETA_PROYECTO, 'config.json');
 
 const RUTA_AJUSTES = path.join(path.dirname(RUTA_JSON), 'ajustes.json');
 
