@@ -121,7 +121,10 @@ La aplicación de Electron te permite reordenar, mapear y gestionar de forma vis
 ## Instalación y Uso
 
 ### 1. Cargar el Firmware
-Sube el código `.ino` de la carpeta `/arduino` a tu placa usando el IDE de Arduino.
+Elige una opción:
+
+* **Arduino IDE:** instala la librería `Keypad` y sube `arduino/arduino.ino`.
+* **PlatformIO:** usa *Open Project* sobre la carpeta `firmware` y pulsa *Upload*. La librería se instala sola. Está configurado para Arduino Uno; si usas otra placa, cambia `board` en `platformio.ini`.
 
 ### 2. Configurar el Daemon de Python
 Instala las dependencias necesarias en una terminal con permisos de Administrador:
